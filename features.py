@@ -34,7 +34,9 @@ def fixed_length(y):
 def spectrogram_from_array(y):
     y = fixed_length(y)
     mel = librosa.feature.melspectrogram(y=y, sr=SR, n_fft=N_FFT, hop_length=HOP_LENGTH, n_mels=N_MELS)
-    return librosa.power_to_db(mel).astype(np.float32)
+    # ref=np.max makes each clip relative to its own loudest point, so the same drone
+    # looks the same whether its loud or quiet. without it the model learned volume as a cue
+    return librosa.power_to_db(mel, ref=np.max).astype(np.float32)
 
 
 def spectrogram(wav_path):

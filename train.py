@@ -85,13 +85,14 @@ def split_entries(entries, split_map):
     return train, test
 
 
-def train_model(train_ds, epochs, seed=SEED):
+def train_model(train_ds, epochs, seed=SEED, model_cls=None):
     # weight init and the dataloaders shuffle order both draw off this, so
     # seeding it once here is enough to make reruns reproducible. found out
     # the hard way, recall@0.5 swung from 27% to 70% run to run with no seed
     # at all even though PR-AUC stayed exactly the same both times
     torch.manual_seed(seed)
-    model = DroneCNN().to(DEVICE)
+    # model_cls lets other scripts (human_detect.py) train a different network with the same loop
+    model = (model_cls or DroneCNN)().to(DEVICE)
     # adam adjusts the weights after every batch, lr is how big each nudge is
     opt = torch.optim.Adam(model.parameters(), lr=1e-3)
     # scores how wrong a yes/no guess was. takes the raw output and does the sigmoid itself.
@@ -101,7 +102,8 @@ def train_model(train_ds, epochs, seed=SEED):
     # for logistic regression
     neg = (train_ds.labels == 0).sum()
     pos = (train_ds.labels == 1).sum()
-    pos_weight = torch.tensor(neg / pos, device=DEVICE)
+    # float32 on purpose, mps (apple gpu) cant do float64 and neg / pos comes out as float64
+    pos_weight = torch.tensor(neg / pos, dtype=torch.float32, device=DEVICE)
     loss_fn = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
     loader = DataLoader(train_ds, batch_size=64, shuffle=True)
 

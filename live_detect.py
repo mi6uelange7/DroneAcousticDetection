@@ -1,9 +1,12 @@
-# live_detect.py -- drone/no-drone on a live mic feed. records one second
-# at a time (same length the model was trained on, no overlap, so every
-# second gets judged exactly once), runs it through the saved checkpoint
-# from save_model.py, applies the recalibration correction, prints the call.
+# live_detect.py -- drone/no-drone on a live mic feed. keeps a rolling one
+# second window (same length the model was trained on) and re-checks it every
+# HOP seconds, so a drone that starts mid-second still fully fills a window at
+# some point. non-overlapping chunks used to cut sounds in half, and a half
+# filled window scores like a coin flip. the call is made on the average of the
+# last SMOOTH scores, so one weird second cant flip it on its own.
 
 import sys
+from collections import deque
 
 import librosa
 import numpy as np
@@ -12,6 +15,9 @@ import torch
 
 from features import SR, spectrogram_from_array
 from train import DroneCNN
+
+HOP = 0.25    # seconds between checks, 4 looks per second
+SMOOTH = 4    # average this many checks before calling it, 4 x 0.25 = the last second
 
 
 def load_checkpoint(path):
@@ -40,6 +46,25 @@ def predict(model, chunk, mean, std):
 # usb device indices arent stable between runs, portaudio can re-number them
 # depending on whats plugged in that moment. name matching doesnt have that
 # problem, "snowball" always means the snowball
+# the rolling window part, kept separate from the mic so it can be tested
+# with fake audio. push one hop of 16khz audio in, get (raw, smoothed) back,
+# or None until the window has a full second in it
+class Listener:
+    def __init__(self, model, mean, std, coef, intercept):
+        self.model, self.mean, self.std = model, mean, std
+        self.coef, self.intercept = coef, intercept
+        self.window = np.zeros(0, dtype=np.float32)
+        self.recent = deque(maxlen=SMOOTH)
+
+    def push(self, hop_audio):
+        self.window = np.concatenate([self.window, hop_audio])[-SR:]  # keep only the newest second
+        if len(self.window) < SR:
+            return None
+        prob = calibrate(predict(self.model, self.window, self.mean, self.std), self.coef, self.intercept)
+        self.recent.append(prob)
+        return prob, float(np.mean(self.recent))
+
+
 def find_device(name_substring):
     for i, d in enumerate(sd.query_devices()):
         if d["max_input_channels"] > 0 and name_substring.lower() in d["name"].lower():
@@ -48,33 +73,35 @@ def find_device(name_substring):
 
 
 def main(checkpoint_path, threshold, device):
-    model, mean, std, coef, intercept = load_checkpoint(checkpoint_path)
-    sd.default.device = (device, None)
+    listener = Listener(*load_checkpoint(checkpoint_path))
     device_info = sd.query_devices(device)
     # capture at whatever rate the device actually natively runs, not a
     # hardcoded guess. a usb mic over raw alsa is often 44100, the same mic
     # routed through the system audio layer is often 48000, found that out
     # the hard way testing this on a few different devices
     capture_sr = int(device_info["default_samplerate"])
-    print(f"listening on {device_info['name']} at {capture_sr}hz, ctrl-c to stop")
+    hop_samples = int(capture_sr * HOP)
+    print(f"listening on {device_info['name']} at {capture_sr}hz, checking every {HOP}s, ctrl-c to stop")
 
     try:
-        while True:
-            # a transient audio-subsystem hiccup shouldnt kill a live demo
-            # over one bad second, log it and keep going instead
-            try:
-                chunk = sd.rec(capture_sr, samplerate=capture_sr, channels=1, dtype="float32")
-                sd.wait()
-            except sd.PortAudioError as e:
-                print(f"  (mic hiccup, skipping this second: {e})")
-                continue
+        with sd.InputStream(device=device, samplerate=capture_sr, channels=1, dtype="float32", blocksize=hop_samples) as stream:
+            while True:
+                # a transient audio-subsystem hiccup shouldnt kill a live demo
+                # over one bad hop, log it and keep going instead
+                try:
+                    block, _ = stream.read(hop_samples)
+                except sd.PortAudioError as e:
+                    print(f"  (mic hiccup, skipping: {e})")
+                    continue
 
-            chunk = librosa.resample(chunk[:, 0], orig_sr=capture_sr, target_sr=SR)
-
-            raw_prob = predict(model, chunk, mean, std)
-            prob = calibrate(raw_prob, coef, intercept)
-            call = "DRONE" if prob >= threshold else "no drone"
-            print(f"  {call:10s}  confidence {prob:.1%}  (raw model output {raw_prob:.1%})")
+                hop_audio = librosa.resample(block[:, 0], orig_sr=capture_sr, target_sr=SR)
+                result = listener.push(hop_audio)
+                if result is None:
+                    continue
+                raw, smooth = result
+                call = "DRONE" if smooth >= threshold else "no drone"
+                meter = "#" * round(smooth * 20)
+                print(f"  {call:10s} {smooth:6.1%}  [{meter:20s}]  (this window {raw:.1%})")
     except KeyboardInterrupt:
         print("\nstopped")
 

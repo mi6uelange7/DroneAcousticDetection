@@ -111,6 +111,28 @@ python cnn_domain_test.py
 
 `features.py` turns every clip into a spectrogram and saves them to `data/spectrograms/`, so it only has to happen once. Then `train.py` trains one model on the honest split and a separate one on the leaky split. `cnn_domain_test.py` trains on all of the 1st dataset and tests on the 2nd. Each training run is 15 epochs (15 passes through the data). On an NVIDIA GPU it's under a minute, on my M1 MacBook it's about 2.5 minutes for train.py and 1.5 for cnn_domain_test.py, on plain CPU around 6.
 
+**5. Live mic and single clips**
+
+```bash
+python save_model.py
+python live_detect.py model.pt 0.8 "MacBook Pro"
+python predict.py --play some_clip.wav
+```
+
+`save_model.py` trains once and saves the model plus the recalibration as `model.pt`. `live_detect.py` listens on the mic (the last argument is part of the mic's name), keeps a rolling one second window, checks it every quarter second and averages the last four checks before calling it. `predict.py` scores wav files one at a time.
+
+**6. Human detection (search and rescue)**
+
+```bash
+python human_detect.py
+python droneaudioset_test.py
+python droneaudioset_adapt.py
+```
+
+`human_detect.py` layers voices and other sounds on top of drone clips and trains a second model to say if there's a person under the drone noise. It needs [Mini LibriSpeech](https://www.openslr.org/31/) (`train-clean-5` and `dev-clean-2`) unpacked in `data/speech/`. The other two test it on [DroneAudioSet](https://huggingface.co/datasets/ahlab-drone-project/DroneAudioSet), real drones with real rooms and a speaker playing people sounds. Put a few of its `drone-with-source` parquet files plus the `ground-truth-annotations` txt files in `data/droneaudioset/`.
+
+So far: about 78% of speech caught on my own mixes, only 4% on the real recordings, and about 60% after training on real recordings and testing in a room it never heard. The mixes were too clean compared to real life.
+
 ## What each file does
 
 | File | What it does |
@@ -125,11 +147,20 @@ python cnn_domain_test.py
 | `features.py` | Turns each clip into a 64x65 mel spectrogram and caches it. |
 | `train.py` | The CNN. 3 layers that scan the spectrogram for patterns, then zoom out. Trains honest and leaky models. |
 | `cnn_domain_test.py` | CNN trained on the 1st dataset, tested on the 2nd. |
+| `recalibrate.py` | Fixes the cutoff on the 2nd dataset using a small slice of it, checked across 8 seeds. |
+| `save_model.py` | Trains once and saves the model and the recalibration together as `model.pt`. |
+| `live_detect.py` | Drone or no drone on a live mic, rolling window plus smoothing. |
+| `predict.py` | Scores wav files with the saved model. |
+| `human_detect.py` | Second model: is there a person under the drone noise. Builds its own mixes. |
+| `droneaudioset_test.py` | Tests the human detector on real drone recordings it never trained on. |
+| `droneaudioset_adapt.py` | Trains on real recordings, tests in a room it never heard. |
+| `manifest_io.py` | The one function that reads the manifest, shared by everything. |
 
 ## Known issues / what's next
 
-- **No random seed yet.** The CNN starts from random weights, so the numbers move every run. Some move a lot: drones caught on the 2nd dataset was 27% on one run and 83% on another, while PR-AUC stayed at 1.0000 both times. So the ranking is solid but the cutoff results aren't trustworthy from one run. Setting a seed and running it a few times is next.
-- **The 50% cutoff is too high on new audio.** The model ranks drones right but scores them low on the 2nd dataset. Need to pick a better cutoff using training data only, not by looking at the test results.
+- **The results table up top is from an older version.** Since then I added a seed, class weighting, and made the spectrograms volume independent (the model had learned loudness as part of what a drone is). Rerunning everything for final numbers is on the list.
+- **Live, it gets fooled by airflow and buzzy sounds close to the mic.** The training data never had anything like that. Adding more non drone sounds like leaf blowers and hair dryers.
+- **Spoofing.** Drone audio played through a speaker trips the detector the same as a real drone. Next up is measuring that and training it to tell a real drone from a replay.
 - **Mixed clips might leak a little.** The mixed clips are the clean recordings with noise layered on top, but they're their own groups. So a clean recording could be in training while its noisy copy is in testing. Checking that next.
 - **Training data is all one mic in one room.** Probably why it's under confident on the 2nd dataset. More varied audio or augmentation would help.
-- **Stretch goal:** detecting human voices buried under drone noise, for search and rescue.
+- **Human detection has a lot of false alarms on real recordings,** around 40%, and normal talking volume is still hard to catch.
