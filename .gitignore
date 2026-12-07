@@ -7,3 +7,5 @@ data/
 *.pt
 NOTES.txt
 status_update.html
+.venv
+demo_out/

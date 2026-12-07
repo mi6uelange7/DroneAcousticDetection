@@ -7,23 +7,32 @@ The big thing I care about is testing it honestly. The main dataset has 11,704 c
 
 ## How it all fits together
 
-![pipeline](docs/pipeline.svg)
+![one pipeline, two uses](docs/chain_diagram.png)
 
-Blue is the data pipeline and the baseline model, orange is the CNN. The editable version is `docs/pipeline.drawio` (open it at [app.diagrams.net](https://app.diagrams.net)).
+Same recipe every time: one second of sound, turned into a spectrogram, into a small CNN. On the ground it listens for drones and checks whether it's a real drone or a speaker faking one. Mounted on a drone it listens for people under the drone noise. Each stage is tested on its own so far.
 
-## Results so far
+![data pipeline](docs/pipeline.svg)
+
+The data side in more detail. Blue is the data pipeline and the baseline model, orange is the CNN. The editable version is `docs/pipeline.drawio` (open it at [app.diagrams.net](https://app.diagrams.net)).
+
+## Results
+
+Final numbers, everything rerun on the current code. Every result is on data the model never trained on.
 
 | | Baseline (logistic regression) | CNN |
 |---|---|---|
-| Honest split PR-AUC | 0.9510 | 0.9894 |
-| Leaky split PR-AUC | 0.8973 | 0.9645 |
-| Mixed clips, honest split (drone with noise on top) | 60% (60/100) | 83% (83/100) |
-| 2nd dataset PR-AUC | 0.9990 | 1.0000 |
-| 2nd dataset, drones caught at the 50% cutoff | 29% (80/273) | 27% (74/273) |
+| Honest split PR-AUC | 0.949 | 0.979 |
+| Leaky split PR-AUC | 0.892 | 0.930 |
+| Mixed clips, honest split (drone with noise on top) | 82% (82/100) | 97% (97/100) |
 
 PR-AUC is how well it ranks drones above non drones, 1.0 is perfect. I use it instead of accuracy because 88% of the clips have no drone, so a model that just says "no" every time would get 88% and learn nothing.
 
-The CNN beats the baseline everywhere except recall on the 2nd dataset, so a better model fixed the ranking but not the cutoff. On audio from a new mic and location it still ranks every drone above every non drone, it just scores them too low to clear 50%.
+| | Before | After | What fixed it |
+|---|---|---|---|
+| New mic, drones caught (avg of 8 seeds) | 77% | 91% | Recalibration |
+| Same drone, any volume | 33–99% | 99.7% | Volume independent spectrograms |
+| People found in real rooms | 4% | 60% | Training on real recordings |
+| Speaker spoofs getting through | 60% | 2% | Spoof check |
 
 ## Setup
 
@@ -121,7 +130,7 @@ python predict.py --play some_clip.wav
 
 `save_model.py` trains once and saves the model plus the recalibration as `model.pt`. `live_detect.py` listens on the mic (the last argument is part of the mic's name), keeps a rolling one second window, checks it every quarter second and averages the last four checks before calling it. `predict.py` scores wav files one at a time.
 
-**6. Human detection (search and rescue)**
+**6. Finding people under drone noise**
 
 ```bash
 python human_detect.py
@@ -131,7 +140,29 @@ python droneaudioset_adapt.py
 
 `human_detect.py` layers voices and other sounds on top of drone clips and trains a second model to say if there's a person under the drone noise. It needs [Mini LibriSpeech](https://www.openslr.org/31/) (`train-clean-5` and `dev-clean-2`) unpacked in `data/speech/`. The other two test it on [DroneAudioSet](https://huggingface.co/datasets/ahlab-drone-project/DroneAudioSet), real drones with real rooms and a speaker playing people sounds. Put a few of its `drone-with-source` parquet files plus the `ground-truth-annotations` txt files in `data/droneaudioset/`.
 
-So far: about 78% of speech caught on my own mixes, only 4% on the real recordings, and about 60% after training on real recordings and testing in a room it never heard. The mixes were too clean compared to real life.
+About 78% of speech caught on my own mixes, only 4% on the real recordings, and about 60% after training on real recordings and testing in a room it never heard (81–83% for shouting within 3–6 m). The mixes were too clean compared to real life.
+
+**7. Spoofing (a speaker faking a drone)**
+
+```bash
+./spoof_session.sh
+python spoof_test.py
+python spoof_demo.py train
+python spoof_demo.py
+```
+
+`spoof_session.sh` walks through the whole recording session and waits for enter between steps: 60 s of empty room, the real drone hovering close and then farther away, then it plays every one of those drone clips through a Bluetooth speaker and records them again on the same mic. So each real clip has a replayed copy of the exact same second, and the only difference between them is whether it came out of a speaker.
+
+`spoof_test.py` splits the pairs by 10 second blocks (a clip and its replay always stay on the same side), tunes the drone detector to this drone, and then attacks it with the speaker. Then it trains a second model on real vs speaker, and only sounds the alarm if the detector says drone and the spoof check says real:
+
+| | Real drone sets off alarm | Speaker spoof gets through |
+|---|---|---|
+| Detector alone | 84% | 60% |
+| Detector + spoof check | 84% | 2% |
+
+The spoof check catches 98% of replays and wrongly flags 10% of real drones (AUC 0.93). It works because a small speaker can't push the deepest bass, including the air the propellers push onto the mic (`docs/spoof_spectrum.png`). A simple rule that just measures the bass was too weak (AUC 0.68), so it needed the CNN.
+
+`spoof_demo.py` plays a real clip and its replay from the held-out blocks and shows what both models say. It's recorded clips, not the live mic.
 
 ## What each file does
 
@@ -154,13 +185,18 @@ So far: about 78% of speech caught on my own mixes, only 4% on the real recordin
 | `human_detect.py` | Second model: is there a person under the drone noise. Builds its own mixes. |
 | `droneaudioset_test.py` | Tests the human detector on real drone recordings it never trained on. |
 | `droneaudioset_adapt.py` | Trains on real recordings, tests in a room it never heard. |
+| `record_clips.py` | Records the mic and cuts it into one second clips, for the real drone and room tone. |
+| `replay_record.py` | Plays clips through a speaker and records them back on the mic. The spoofing attack. |
+| `spoof_session.sh` | The whole spoof recording session in one go. |
+| `spoof_test.py` | The attack and the defense: tunes the detector to the drone, attacks it with the speaker, trains the spoof check. |
+| `spoof_demo.py` | Plays real and replayed clips and shows what the detector and spoof check say. |
 | `manifest_io.py` | The one function that reads the manifest, shared by everything. |
 
 ## Known issues / what's next
 
-- **The results table up top is from an older version.** Since then I added a seed, class weighting, and made the spectrograms volume independent (the model had learned loudness as part of what a drone is). Rerunning everything for final numbers is on the list.
+- **The stages aren't wired together live yet.** The drone detector runs live on the mic, but the spoof check and the person finder are only tested on recordings so far.
+- **The spoof test is one drone, one speaker, one room, one mic.** A bigger speaker with real bass might get through more often. Testing that next.
 - **Live, it gets fooled by airflow and buzzy sounds close to the mic.** The training data never had anything like that. Adding more non drone sounds like leaf blowers and hair dryers.
-- **Spoofing.** Drone audio played through a speaker trips the detector the same as a real drone. Next up is measuring that and training it to tell a real drone from a replay.
 - **Mixed clips might leak a little.** The mixed clips are the clean recordings with noise layered on top, but they're their own groups. So a clean recording could be in training while its noisy copy is in testing. Checking that next.
 - **Training data is all one mic in one room.** Probably why it's under confident on the 2nd dataset. More varied audio or augmentation would help.
 - **Human detection has a lot of false alarms on real recordings,** around 40%, and normal talking volume is still hard to catch.
