@@ -48,6 +48,16 @@ pip install -r requirements.txt
 
 If you have an NVIDIA GPU and want training to go faster, install the CUDA version of PyTorch from [pytorch.org](https://pytorch.org/get-started/locally/). It runs fine on a regular CPU too, just slower.
 
+## Quick start (no data needed)
+
+The trained model (`model.pt`) is in the repo, so right after setup you can listen for drones on your mic:
+
+```bash
+python live_detect.py model.pt 0.8
+```
+
+It uses your default mic. Pass part of a mic's name as a third argument to pick a different one. Ctrl+C stops it. To score a wav file instead: `python predict.py some_clip.wav`. Everything below is for retraining and rerunning the tests, which needs the datasets.
+
 ## Getting the data
 
 The audio isn't in this repo, it's too big. Everything goes in a `data/` folder, which git ignores.
