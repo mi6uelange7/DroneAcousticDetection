@@ -18,6 +18,7 @@ from train import DroneCNN
 
 HOP = 0.25    # seconds between checks, 4 looks per second
 SMOOTH = 4    # average this many checks before calling it, 4 x 0.25 = the last second
+RED, DIM, RESET = "\033[1;31m", "\033[2m", "\033[0m"   # so a drone jumps out from across the room
 
 
 def load_checkpoint(path):
@@ -98,10 +99,11 @@ def main(checkpoint_path, threshold, device):
                 result = listener.push(hop_audio)
                 if result is None:
                     continue
-                raw, smooth = result
-                call = "DRONE" if smooth >= threshold else "no drone"
-                meter = "#" * round(smooth * 20)
-                print(f"  {call:10s} {smooth:6.1%}  [{meter:20s}]  (this window {raw:.1%})")
+                _, smooth = result
+                heard = smooth >= threshold
+                meter = "#" * round(smooth * 40)
+                line = f"  {'DRONE' if heard else 'no drone':10s} {smooth:6.1%}  [{meter:40s}]"
+                print(f"{RED if heard else DIM}{line}{RESET}")
     except KeyboardInterrupt:
         print("\nstopped")
 

@@ -3,8 +3,8 @@
 # these are recorded clips from the spoof session, not the live mic.
 #
 #   python spoof_demo.py train     train both models once and save them (about a minute)
-#   python spoof_demo.py           play 3 held-out pairs that show the full attack
-#   python spoof_demo.py random    play 3 random held-out pairs, misses and all
+#   python spoof_demo.py           play held-out pairs that show the full attack, ctrl-c to stop
+#   python spoof_demo.py random    same but random held-out pairs, misses and all
 #
 # same split and models as spoof_test.py, so the totals it prints match the poster.
 # only ever plays clips from the held-out blocks, never ones it trained on. default
@@ -24,6 +24,8 @@ from spoof_test import (ALARM, LIVE, REPLAYED, load_dir, pairs_and_split, spec_b
 from train import DEVICE, DroneCNN
 
 SAVED = Path("spoof_demo.pt")
+COLOR = {"ALARM": "\033[1;31m", "SPOOF BLOCKED": "\033[1;32m", "no drone": "\033[2m"}
+RESET = "\033[0m"
 
 
 def train():
@@ -83,7 +85,7 @@ def demo(n, pick_random):
         for kind, folder, (d, s, heard, fake, call) in (("real drone", LIVE, calls[name][0]), ("speaker   ", REPLAYED, calls[name][1])):
             input(f"\n[enter] play {name} -- {kind.strip()}")
             subprocess.run(["afplay", str(folder / "real_drone" / name)])
-            print(f"  {kind}  drone? {d:4.0%} {'yes' if heard else 'no '}   speaker? {s:4.0%} {'yes' if fake else 'no '}   -> {call}")
+            print(f"  {kind}  drone? {d:4.0%} {'yes' if heard else 'no '}   speaker? {s:4.0%} {'yes' if fake else 'no '}   -> {COLOR[call]}{call}{RESET}")
 
 
 if __name__ == "__main__":
@@ -91,4 +93,7 @@ if __name__ == "__main__":
     if arg == "train":
         train()
     else:
-        demo(3, pick_random=(arg == "random"))
+        try:
+            demo(50, pick_random=(arg == "random"))
+        except KeyboardInterrupt:
+            print()
