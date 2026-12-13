@@ -5,6 +5,7 @@
 #   python spoof_demo.py train     train both models once and save them (about a minute)
 #   python spoof_demo.py           play held-out pairs that show the full attack, ctrl-c to stop
 #   python spoof_demo.py random    same but random held-out pairs, misses and all
+#   python spoof_demo.py live      both models on the live mic, same rolling window as live_detect.py
 #
 # same split and models as spoof_test.py, so the totals it prints match the poster.
 # only ever plays clips from the held-out blocks, never ones it trained on. default
@@ -13,11 +14,16 @@
 
 import subprocess
 import sys
+from collections import deque
 from pathlib import Path
 
+import librosa
 import numpy as np
+import sounddevice as sd
 import torch
 
+from features import SR
+from live_detect import HOP, SMOOTH
 from predict import MODEL_PATH, load_model
 from spoof_test import (ALARM, LIVE, REPLAYED, load_dir, pairs_and_split, spec_batch,
                         train_spoof_check, tune_detector)
@@ -54,7 +60,7 @@ def verdict(det, spoof, ck, clip):
     return d, s, heard, fake, call
 
 
-def demo(n, pick_random):
+def load_both():
     if not SAVED.exists():
         sys.exit("no saved models yet, run: python spoof_demo.py train")
     ck = torch.load(SAVED, map_location=DEVICE)
@@ -64,6 +70,35 @@ def demo(n, pick_random):
     spoof = DroneCNN().to(DEVICE)
     spoof.load_state_dict(ck["spoof"])
     spoof.eval()
+    return det, spoof, ck
+
+
+# both models on the mic. keeps the newest second, checks it every HOP, and
+# calls it on the average of the last SMOOTH checks, same as live_detect.py
+def live():
+    det, spoof, ck = load_both()
+    info = sd.query_devices(sd.default.device[0])
+    rate = int(info["default_samplerate"])
+    hop = int(rate * HOP)
+    window = np.zeros(0, dtype=np.float32)
+    d_recent, s_recent = deque(maxlen=SMOOTH), deque(maxlen=SMOOTH)
+    print(f"listening on {info['name']}, drone line {ALARM:.0%}, speaker line {ck['line']:.0%}, ctrl-c to stop")
+    with sd.InputStream(samplerate=rate, channels=1, dtype="float32", blocksize=hop) as stream:
+        while True:
+            block, _ = stream.read(hop)
+            window = np.concatenate([window, librosa.resample(block[:, 0], orig_sr=rate, target_sr=SR)])[-SR:]
+            if len(window) < SR:
+                continue
+            d_recent.append(score(det, window, ck["d_mean"], ck["d_std"]))
+            s_recent.append(score(spoof, window, ck["s_mean"], ck["s_std"]))
+            d, s = np.mean(d_recent), np.mean(s_recent)
+            heard, fake = d >= ALARM, s >= ck["line"]
+            call = "ALARM" if heard and not fake else "SPOOF BLOCKED" if heard else "no drone"
+            print(f"  drone? {d:4.0%} [{'#' * round(d * 20):20s}]   speaker? {s:4.0%}   -> {COLOR[call]}{call}{RESET}")
+
+
+def demo(n, pick_random):
+    det, spoof, ck = load_both()
 
     real_files, real = load_dir(LIVE / "real_drone")
     fake_files, fake = load_dir(REPLAYED / "real_drone")
@@ -92,6 +127,11 @@ if __name__ == "__main__":
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
     if arg == "train":
         train()
+    elif arg == "live":
+        try:
+            live()
+        except KeyboardInterrupt:
+            print()
     else:
         try:
             demo(50, pick_random=(arg == "random"))

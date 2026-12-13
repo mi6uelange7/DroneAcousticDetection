@@ -172,7 +172,7 @@ python spoof_demo.py
 
 The spoof check catches 98% of replays and wrongly flags 10% of real drones (AUC 0.93). It works because a small speaker can't push the deepest bass, including the air the propellers push onto the mic (`docs/spoof_spectrum.png`). A simple rule that just measures the bass was too weak (AUC 0.68), so it needed the CNN.
 
-`spoof_demo.py` plays a real clip and its replay from the held-out blocks and shows what both models say. It's recorded clips, not the live mic.
+`spoof_demo.py` plays a real clip and its replay from the held-out blocks and shows what both models say. `python spoof_demo.py live` runs both models on the live mic together, so a real drone sets off the alarm and a speaker gets blocked.
 
 ## What each file does
 
@@ -204,7 +204,7 @@ The spoof check catches 98% of replays and wrongly flags 10% of real drones (AUC
 
 ## Known issues / what's next
 
-- **The stages aren't wired together live yet.** The drone detector runs live on the mic, but the spoof check and the person finder are only tested on recordings so far.
+- **The person finder isn't live yet.** The drone detector and spoof check run together on the mic (`spoof_demo.py live`), but they were tuned in one room, and the person finder is only tested on recordings so far.
 - **The spoof test is one drone, one speaker, one room, one mic.** A bigger speaker with real bass might get through more often. Testing that next.
 - **Live, it gets fooled by airflow and buzzy sounds close to the mic.** The training data never had anything like that. Adding more non drone sounds like leaf blowers and hair dryers.
 - **Mixed clips might leak a little.** The mixed clips are the clean recordings with noise layered on top, but they're their own groups. So a clean recording could be in training while its noisy copy is in testing. Checking that next.
