@@ -67,9 +67,18 @@ def train():
     # anything that wasnt silence a drone, a cat video included
     others = np.random.default_rng(42).permutation(sorted(NOT_DRONE.glob("*.wav")))[:500] if NOT_DRONE.exists() else []
     others = [librosa.load(f, sr=SR)[0] for f in others]
-    _, mine = load_dir(MINE) if MINE.exists() else ([], [])
-    m_cut = int(len(mine) * 0.7)
-    det, d_mean, d_std, _ = tune_detector(pairs, is_test, room, extra_pos=now[:n_cut], extra_neg=others[:300] + mine[:m_cut])
+    # my own not-drone recordings, last 30% of each take held out like the drone takes
+    mine_files, mine = load_dir(MINE) if MINE.exists() else ([], [])
+    m_takes = {}
+    for f, c in zip(mine_files, mine):
+        m_takes.setdefault(f.name.split("_")[0], []).append(c)
+    mine = [c for t in m_takes.values() for c in t[:int(len(t) * 0.7)]] + [c for t in m_takes.values() for c in t[int(len(t) * 0.7):]]
+    m_cut = sum(int(len(t) * 0.7) for t in m_takes.values())
+    # keep not-drone from outweighing drone by more than about 2 to 1, past that it got
+    # so careful it stopped calling the real drone a drone
+    n_pos = int((~is_test).sum()) + n_cut
+    n_dataset = max(50, 2 * n_pos - m_cut - 42)
+    det, d_mean, d_std, _ = tune_detector(pairs, is_test, room, extra_pos=now[:n_cut], extra_neg=others[:min(300, n_dataset)] + mine[:m_cut])
     if others[300:]:
         fa = np.mean([score(det, c, d_mean, d_std) >= ALARM for c in others[300:]])
         print(f"not-drone clips held out: {len(others) - 300}, false drone alarms {fa:.0%}")
