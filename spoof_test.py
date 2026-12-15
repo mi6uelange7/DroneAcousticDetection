@@ -93,10 +93,14 @@ def scores(model, specs):
 
 # real (0) vs replayed (1). the line comes from training data only, picked to
 # balance catching replays against flagging real drones
-def train_spoof_check(pairs, is_test):
-    specs = np.stack([spectrogram_from_array(c) for _, r, f in pairs for c in (r, f)]).astype(np.float32)
-    labels = np.array([lab for _ in pairs for lab in (0.0, 1.0)], dtype=np.float32)
-    held = np.repeat(is_test, 2)
+# extra_real / extra_fake: more real drone and speaker clips that only ever go in
+# training (spoof_demo.py uses them for new recordings). left empty here so the
+# poster numbers dont move
+def train_spoof_check(pairs, is_test, extra_real=(), extra_fake=()):
+    clips = [c for _, r, f in pairs for c in (r, f)] + list(extra_real) + list(extra_fake)
+    specs = np.stack([spectrogram_from_array(c) for c in clips]).astype(np.float32)
+    labels = np.array([lab for _ in pairs for lab in (0.0, 1.0)] + [0.0] * len(extra_real) + [1.0] * len(extra_fake), dtype=np.float32)
+    held = np.r_[np.repeat(is_test, 2), np.zeros(len(extra_real) + len(extra_fake), dtype=bool)]
     mean, std = float(specs[~held].mean()), float(specs[~held].std())
     train_ds = MixDataset(specs[~held], labels[~held], mean, std)
     model = train_model(train_ds, SPOOF_EPOCHS, model_cls=DroneCNN)
@@ -108,12 +112,16 @@ def train_spoof_check(pairs, is_test):
 
 
 # the saved detector never heard this drone, so tune it on the train blocks
-# plus room tone first. otherwise the attack test is against a strawman
-def tune_detector(pairs, is_test, room):
+# plus room tone first. otherwise the attack test is against a strawman.
+# extra_pos / extra_neg: more drone and not-drone clips (spoof_demo.py adds new drone
+# recordings and the main dataset's not-drone clips, so it doesnt learn "anything louder
+# than my room = drone"). empty here so the poster numbers dont move
+def tune_detector(pairs, is_test, room, extra_pos=(), extra_neg=()):
     model, mean, std, _, _ = load_model(MODEL_PATH)
     room_train = np.arange(len(room)) < int(len(room) * (1 - TEST_FRAC))
-    clips = [r for (_, r, _), t in zip(pairs, is_test) if not t] + [c for c, t in zip(room, room_train) if t]
-    labels = [1.0] * int((~is_test).sum()) + [0.0] * int(room_train.sum())
+    clips = ([r for (_, r, _), t in zip(pairs, is_test) if not t] + list(extra_pos)
+             + [c for c, t in zip(room, room_train) if t] + list(extra_neg))
+    labels = [1.0] * (int((~is_test).sum()) + len(extra_pos)) + [0.0] * (int(room_train.sum()) + len(extra_neg))
     specs = np.stack([spectrogram_from_array(c) for c in clips]).astype(np.float32)
     ds = MixDataset(specs, np.array(labels, dtype=np.float32), mean, std)
     opt = torch.optim.Adam(model.parameters(), lr=TUNE_LR)
