@@ -142,7 +142,7 @@ def load_both():
 
 
 # a 0-1 score as a bar, with a tick where the line is
-def meter(x, line, width=30):
+def meter(x, line, width=20):
     cells = ["#" if i < round(x * width) else "-" for i in range(width)]
     cells[min(width - 1, round(line * width))] = "|"
     return "[" + "".join(cells) + "]"
@@ -150,14 +150,15 @@ def meter(x, line, width=30):
 
 VERDICT = {
     "no drone": ("\033[2m", "listening... no drone"),
-    "ALARM": ("\033[1;37;41m", "  REAL DRONE  -  ALARM  "),
-    "SPOOF BLOCKED": ("\033[1;30;42m", "  FAKE DRONE (played through a speaker)  -  BLOCKED  "),
+    "ALARM": ("\033[1;37;41m", "  REAL DRONE - ALARM  "),
+    "SPOOF BLOCKED": ("\033[1;30;42m", "  FAKE DRONE (speaker) - BLOCKED  "),
 }
 
 
 # both models on the mic. keeps the newest second, checks it every HOP, and
 # calls it on the average of the last SMOOTH checks, same as live_detect.py.
-# redraws one panel in place instead of scrolling, so its readable from across a room
+# redraws one panel from the top of the screen instead of scrolling, so its readable
+# from across a room. from the top, not n lines up, so a wrapped line cant break it
 def live():
     det, spoof, ck = load_both()
     info = sd.query_devices(sd.default.device[0])
@@ -165,8 +166,8 @@ def live():
     hop = int(rate * HOP)
     window = np.zeros(0, dtype=np.float32)
     d_recent, s_recent = deque(maxlen=SMOOTH), deque(maxlen=SMOOTH)
-    print(f"listening on {info['name']}, ctrl-c to stop\n")
-    print("\n" * 5, end="")
+    head = f"listening on {info['name']}, ctrl-c to stop"
+    print("\033[2J", end="")  # clear the screen once, then every frame redraws from the top
     with sd.InputStream(samplerate=rate, channels=1, dtype="float32", blocksize=hop) as stream:
         while True:
             block, _ = stream.read(hop)
@@ -182,18 +183,18 @@ def live():
             # step 2 only ever learned real drone vs played back drone, so it only
             # gets asked once step 1 hears a drone
             if heard:
-                step2 = f"{meter(s, ck['line'])} {s:4.0%}  {'played back' if fake else 'real'}"
+                step2 = f"{meter(s, ck['line'])} {s:4.0%}  {'fake' if fake else 'real'}"
             else:
-                step2 = "\033[2m(only checked once step 1 hears a drone)\033[0m"
+                step2 = "\033[2m(only asked if 1 says yes)\033[0m"
             color, text = VERDICT[call]
             rows = [
-                f"  1. is that a drone?         {meter(d, LIVE_ALARM)} {d:4.0%}  {'yes' if heard else 'no (too quiet)' if quiet else 'no'}",
-                f"  2. real, or played back?    {step2}",
+                f"  1. drone?           {meter(d, LIVE_ALARM)} {d:4.0%}  {'yes' if heard else 'no, too quiet' if quiet else 'no'}",
+                f"  2. real or fake?    {step2}",
                 "",
                 f"  {color}{text}{RESET}",
                 "",
             ]
-            print("\033[5F" + "".join(f"\033[K{r}\n" for r in rows), end="", flush=True)
+            print("\033[H" + "".join(f"\033[K{r}\n" for r in [head, ""] + rows) + "\033[J", end="", flush=True)
 
 
 def demo(n, pick_random):
