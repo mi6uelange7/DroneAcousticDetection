@@ -38,6 +38,10 @@ from train import DEVICE, DroneCNN
 
 SAVED = Path("spoof_demo.pt")
 PHONE = LIVE / "phone_spoof"
+# live drone line. the drone a meter or two away scores 60-70%, under the 80% the recorded
+# test uses, and at 60% it hears it 60% of the time instead of 3%. false alarms on reels and
+# songs stay around 3-8%, and the spoof check still lets only 8% of phone videos through
+LIVE_ALARM = 0.6
 NOW = LIVE / "drone_now"
 NOT_DRONE = Path("data/DroneAudioDataset/Binary_Drone_Audio/unknown")
 MINE = LIVE / "not_drone"
@@ -167,7 +171,7 @@ def live():
             d_recent.append(score(det, window, ck["d_mean"], ck["d_std"]))
             s_recent.append(score(spoof, window, ck["s_mean"], ck["s_std"]))
             d, s = np.mean(d_recent), np.mean(s_recent)
-            heard, fake = d >= ALARM, s >= ck["line"]
+            heard, fake = d >= LIVE_ALARM, s >= ck["line"]
             call = "ALARM" if heard and not fake else "SPOOF BLOCKED" if heard else "no drone"
             # step 2 only ever learned real drone vs played back drone, so it only
             # gets asked once step 1 hears a drone
@@ -177,7 +181,7 @@ def live():
                 step2 = "\033[2m(only checked once step 1 hears a drone)\033[0m"
             color, text = VERDICT[call]
             rows = [
-                f"  1. is that a drone?         {meter(d, ALARM)} {d:4.0%}  {'yes' if heard else 'no'}",
+                f"  1. is that a drone?         {meter(d, LIVE_ALARM)} {d:4.0%}  {'yes' if heard else 'no'}",
                 f"  2. real, or played back?    {step2}",
                 "",
                 f"  {color}{text}{RESET}",
